@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Save Christmas - Sleigh Chase</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #dceeff;
+  font-family: 'Trebuchet MS', sans-serif;
+  color: #53617e;
+  text-align: center;
+}
+h1 {
+  color: #e879a5;
+  text-shadow: 2px 3px white;
+  font-size: clamp(30px, 6vw, 48px);
+  margin: 12px;
+}
+#menu, #end {
+  max-width: 650px;
+  margin: 35px auto;
+  padding: 25px;
+  background: white;
+  border: 5px solid #f5c5df;
+  border-radius: 25px;
+  box-shadow: 0 8px 25px #aabbd5;
+}
+button {
+  background: #ef94bd;
+  color: white;
+  border: 3px solid white;
+  border-radius: 25px;
+  padding: 13px 28px;
+  font-size: 19px;
+  font-weight: bold;
+  cursor: pointer;
+}
+button:hover { background: #d96f9e; }
+#game { display: none; max-width: 950px; margin: auto; padding: 10px; }
+#hud {
+  display: flex;
+  justify-content: space-around;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  margin-bottom: 10px;
+  background: white;
+  border-radius: 18px;
+  font-weight: bold;
+  font-size: 17px;
+}
+canvas {
+  display: block;
+  width: 100%;
+  border: 5px solid white;
+  border-radius: 18px;
+  background: #e6f5ff;
+  box-shadow: 0 5px 20px #aabbd5;
+}
+#end { display:none; }
+.small { font-size: 14px; }
+#controls {
+  margin: 12px auto;
+  display: grid;
+  grid-template-columns: repeat(3, 55px);
+  gap: 5px;
+  justify-content: center;
+}
+#controls button { padding: 10px; }
+</style>
+</head>
+<body>
+
+<div id="menu">
+  <h1>🎄 SAVE CHRISTMAS! 🎄</h1>
+  <h2>THE SLEIGH CHASE</h2>
+  <p>The Grinch has stolen Santa's presents!</p>
+  <p>Drive your sleigh through the snowy town, collect all 20 presents and escape the Grinch!</p>
+  <h2>🎅 🎁 💚</h2>
+  <p><b>W / ↑</b> Accelerate</p>
+  <p><b>S / ↓</b> Reverse</p>
+  <p><b>A / ← and D / →</b> Steer</p>
+  <p><b>SPACE</b> Boost</p>
+  <button onclick="startGame()">START GAME ✨</button>
+  <p class="small">Collect 20 presents before the 90-second timer runs out!</p>
+</div>
+
+<div id="game">
+  <h1>🎄 SLEIGH CHASE 🎄</h1>
+  <div id="hud">
+    <span>🎁 Presents: <span id="score">0</span>/20</span>
+    <span>⏰ Time: <span id="time">90</span>s</span>
+    <span>💚 Grinch: CHASING!</span>
+    <span>⚡ Boost: <span id="boost">100</span>%</span>
+  </div>
+  <canvas id="canvas" width="900" height="600"></canvas>
+  <p>WASD / Arrow keys to drive | SPACE to boost</p>
+  <div id="controls">
+    <span></span><button id="up">⬆️</button><span></span>
+    <button id="left">⬅️</button>
+    <button id="down">⬇️</button>
+    <button id="right">➡️</button>
+  </div>
+</div>
+
+<div id="end">
+  <h1 id="endTitle">🎄</h1>
+  <p id="endText"></p>
+  <button onclick="startGame()">PLAY AGAIN 🔄</button>
+</div>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+const W = 900, H = 600;
+const WORLD_W = 2200, WORLD_H = 1800;
+
+let player, grinch, presents, obstacles;
+let score, time, boost, running = false;
+let timer, animation;
+let keys = {};
+let camera = {x:0,y:0};
+let snow = [];
+
+function makeWorld() {
+  obstacles = [];
+  presents = [];
+
+  // Snowy roads and buildings
+  for (let x=180; x<WORLD_W-100; x+=360) {
+    for (let y=170; y<WORLD_H-100; y+=320) {
+      obstacles.push({
+        x:x, y:y, w:105, h:95, type:"house"
+      });
+    }
+  }
+
+  // Trees
+  for(let i=0;i<55;i++){
+    let x=100+Math.random()*(WORLD_W-200);
+    let y=100+Math.random()*(WORLD_H-200);
+    obstacles.push({
+      x:x,y:y,w:38,h:38,type:"tree"
+    });
+  }
+
+  // Fixed present positions on the roads and open areas
+  const positions = [
+    [300,120],[600,120],[1000,120],[1450,120],
+    [1900,120],[80,450],[450,480],[850,460],
+    [1250,450],[1750,460],[2050,650],
+    [300,800],[750,800],[1200,820],[1650,820],
+    [1950,1100],[300,1250],[800,1350],[1400,1450],[1950,1550]
+  ];
+
+  presents = positions.map(([x,y])=>({x,y,active:true}));
+}
+
+function startGame(){
+  clearInterval(timer);
+  cancelAnimationFrame(animation);
+
+  document.getElementById("menu").style.display="none";
+  document.getElementById("end").style.display="none";
+  document.getElementById("game").style.display="block";
+
+  score=0;
+  time=90;
+  boost=100;
+  running=true;
+  keys={};
+
+  player={
+    x:100,y:120,
+    angle:0,
+    speed:0
+  };
+
+  grinch={
+    x:1900,y:1550,
+    angle:0,
+    speed:1.35
+  };
+
+  makeWorld();
+  snow=[];
+
+  for(let i=0;i<110;i++){
+    snow.push({
+      x:Math.random()*W,
+      y:Math.random()*H,
+      speed:0.5+Math.random()*1.5
+    });
+  }
+
+  updateHUD();
+
+  timer=setInterval(()=>{
+    if(!running)return;
+    time--;
+    updateHUD();
+    if(time<=0)endGame(false);
+  },1000);
+
+  gameLoop();
+}
+
+function updateHUD(){
+  document.getElementById("score").textContent=score;
+  document.getElementById("time").textContent=time;
+  document.getElementById("boost").textContent=Math.floor(boost);
+}
+
+document.addEventListener("keydown",e=>{
+  let k=e.key.toLowerCase();
+  if(["arrowup","arrowdown","arrowleft","arrowright"," "].includes(k)){
+    e.preventDefault();
+  }
+  keys[k]=true;
+});
+
+document.addEventListener("keyup",e=>{
+  keys[e.key.toLowerCase()]=false;
+});
+
+// Mobile buttons
+function holdButton(id,key){
+  const b=document.getElementById(id);
+  b.addEventListener("pointerdown",e=>{
+    e.preventDefault();
+    keys[key]=true;
+  });
+  ["pointerup","pointerleave","pointercancel"].forEach(event=>{
+    b.addEventListener(event,e=>{
+      keys[key]=false;
+    });
+  });
+}
+holdButton("up","w");
+holdButton("down","s");
+holdButton("left","a");
+holdButton("right","d");
+
+function movePlayer(){
+  let accelerating=keys["w"]||keys["arrowup"];
+  let reversing=keys["s"]||keys["arrowdown"];
+
+  let turningLeft=keys["a"]||keys["arrowleft"];
+  let turningRight=keys["d"]||keys["arrowright"];
+
+  if(accelerating){
+    let power=keys[" "]&&boost>0?0.25:0.13;
+    player.speed+=power;
+    if(keys[" "]&&boost>0)boost-=0.5;
+  }
+
+  if(reversing)player.speed-=0.11;
+
+  if(!accelerating&&!reversing){
+    player.speed*=0.985;
+  }
+
+  if(keys[" "]&&boost<100&&!accelerating){
+    boost=Math.min(100,boost+0.12);
+  }
+
+  player.speed=Math.max(-2.2,Math.min(5.2,player.speed));
+
+  if(Math.abs(player.speed)>0.15){
+    let direction=player.speed>=0?1:-1;
+    let turn=turningLeft?-1:turningRight?1:0;
+    player.angle+=turn*0.045*direction;
+  }
+
+  let oldX=player.x,oldY=player.y;
+
+  player.x+=Math.cos(player.angle)*player.speed;
+  player.y+=Math.sin(player.angle)*player.speed;
+
+  player.x=Math.max(25,Math.min(WORLD_W-25,player.x));
+  player.y=Math.max(25,Math.min(WORLD_H-25,player.y));
+
+  for(let o of obstacles){
+    if(
+      player.x+18>o.x &&
+      player.x-18<o.x+o.w &&
+      player.y+18>o.y &&
+      player.y-18<o.y+o.h
+    ){
+      player.x=oldX;
+      player.y=oldY;
+      player.speed*= -0.25;
+      break;
+    }
+  }
+}
+
+function moveGrinch(){
+  let dx=player.x-grinch.x;
+  let dy=player.y-grinch.y;
+  let dist=Math.hypot(dx,dy);
+
+  if(dist>0){
+    grinch.angle=Math.atan2(dy,dx);
+    let speed=grinch.speed;
+    grinch.x+=Math.cos(grinch.angle)*speed;
+    grinch.y+=Math.sin(grinch.angle)*speed;
+  }
+}
+
+function distance(a,b){
+  return Math.hypot(a.x-b.x,a.y-b.y);
+}
+
+function collectPresents(){
+  for(let p of presents){
+    if(p.active&&distance(player,p)<35){
+      p.active=false;
+      score++;
+      updateHUD();
+
+      if(score>=20){
+        endGame(true);
+        return;
+      }
+    }
+  }
+}
+
+function drawWorld(){
+  ctx.fillStyle="#e4f4ff";
+  ctx.fillRect(0,0,WORLD_W,WORLD_H);
+
+  // Roads
+  ctx.fillStyle="#c6d9e8";
+  for(let x=0;x<WORLD_W;x+=500){
+    ctx.fillRect(x,0,120,WORLD_H);
+  }
+  for(let y=0;y<WORLD_H;y+=450){
+    ctx.fillRect(0,y,WORLD_W,115);
+  }
+
+  // Road markings
+  ctx.strokeStyle="#ffffff";
+  ctx.lineWidth=3;
+  ctx.setLineDash([25,20]);
+  for(let x=60;x<WORLD_W;x+=500){
+    ctx.beginPath();
+    ctx.moveTo(x,0);
+    ctx.lineTo(x,WORLD_H);
+    ctx.stroke();
+  }
+  for(let y=55;y<WORLD_H;y+=450){
+    ctx.beginPath();
+    ctx.moveTo(0,y);
+    ctx.lineTo(WORLD_W,y);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // Decorations and buildings
+  for(let o of obstacles){
+    if(o.type==="house"){
+      ctx.fillStyle="#f5b9d1";
+      ctx.fillRect(o.x,o.y,o.w,o.h);
+      ctx.fillStyle="#ffffff";
+      ctx.fillRect(o.x-5,o.y-8,o.w+10,18);
+      ctx.fillStyle="#a5c9e8";
+      ctx.fillRect(o.x+15,o.y+25,25,25);
+      ctx.fillRect(o.x+65,o.y+25,25,25);
+      ctx.fillStyle="#bd91c2";
+      ctx.fillRect(o.x+42,o.y+55,23,40);
+    }else{
+      ctx.fillStyle="#8ac9ad";
+      ctx.beginPath();
+      ctx.arc(o.x+19,o.y+19,23,0,Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle="#ffffff";
+      ctx.beginPath();
+      ctx.arc(o.x+19,o.y+19,8,0,Math.PI*2);
+      ctx.fill();
+    }
+  }
+
+  // Presents
+  for(let p of presents){
+    if(p.active){
+      ctx.font="25px Arial";
+      ctx.textAlign="center";
+      ctx.fillText("🎁",p.x,p.y+8);
+    }
+  }
+
+  // Snowflakes
+  for(let s of snow){
+    ctx.fillStyle="white";
+    ctx.beginPath();
+    ctx.arc(camera.x+s.x,camera.y+s.y,2,0,Math.PI*2);
+    ctx.fill();
+  }
+}
+
+function drawVehicle(x,y,angle,emoji){
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.rotate(angle);
+  ctx.font="38px Arial";
+  ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  ctx.fillText(emoji,0,0);
+  ctx.restore();
+}
+
+function gameLoop(){
+  if(!running)return;
+
+  movePlayer();
+  moveGrinch();
+  collectPresents();
+
+  if(!running)return;
+
+  if(distance(player,grinch)<35){
+    endGame(false);
+    return;
+  }
+
+  // Camera follows Santa
+  camera.x=player.x-W/2;
+  camera.y=player.y-H/2;
+
+  camera.x=Math.max(0,Math.min(WORLD_W-W,camera.x));
+  camera.y=Math.max(0,Math.min(WORLD_H-H,camera.y));
+
+  ctx.clearRect(0,0,W,H);
+  ctx.save();
+  ctx.translate(-camera.x,-camera.y);
+
+  drawWorld();
+
+  drawVehicle(grinch.x,grinch.y,grinch.angle,"💚");
+  drawVehicle(player.x,player.y,player.angle,"🛷");
+
+  // Reindeer and Santa
+  ctx.font="22px Arial";
+  ctx.fillText("🦌",player.x-17,player.y-22);
+
+  ctx.restore();
+
+  animation=requestAnimationFrame(gameLoop);
+}
+
+function endGame(won){
+  if(!running)return;
+  running=false;
+  clearInterval(timer);
+  cancelAnimationFrame(animation);
+
+  document.getElementById("game").style.display="none";
+  document.getElementById("end").style.display="block";
+
+  if(won){
+    document.getElementById("endTitle").textContent="🎄 CHRISTMAS SAVED! 🎄";
+    document.getElementById("endText").textContent=
+      "YOU DID IT! You collected all 20 presents and escaped the Grinch! 🎅🎁";
+  }else{
+    document.getElementById("endTitle").textContent="💚 THE GRINCH CAUGHT YOU!";
+    document.getElementById("endText").textContent=
+      "You collected "+score+" out of 20 presents. Try again and save Christmas!";
+  }
+}
+</script>
+</body>
+</html>
